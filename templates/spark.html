@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Title</title>
+    <link rel="stylesheet" href="/">
+    <style>
+        html, body {
+            margin: 0 auto;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .panel {
+            background-color: #75b798;
+            height: 65%;
+        }
+    </style>
+</head>
+
+<body>
+<div class="container" style="height: 100%">
+    <div class="panel p-3 m-3  rounded-3 overflow-auto" id="toastContainer">
+        <div class="row assistant p-2">
+            <div class="col-12">
+                <div class="toast show" role="alert" aria-live="assertive"
+                     aria-atomic="true" id="toastPlacement">
+                    <div class="toast-header rounded-3">
+                        <svg class="bd-placeholder-img rounded me-2" width="20" height="20"
+                             xmlns="http://www.w3.org/2000/svg"
+                             aria-hidden="true" preserveAspectRatio="xMidYMid slice" focusable="false">
+                            <rect width="100%" height="100%" fill="#007aff"></rect>
+                        </svg>
+                        <strong class="me-auto">讯飞星火</strong>
+                        <small class="text-muted">just now</small>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+                    </div>
+                    <div class="toast-body">
+                        我是人工智能, 有什么可以帮助您的?
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="p-3 m-3 rounded-3" style="background-color: #75b798">
+        <div class="row">
+            <div class="col-10">
+                <div class="form-floating text-center">
+                    <textarea class="form-control" placeholder="Leave a comment here" id="floatingTextarea"
+                              style="max-height: 100px;min-height: 60px;"></textarea>
+                    <label for="floatingTextarea"><span style="color: #e685b5">></span> 开始对话......</label>
+                </div>
+            </div>
+            <div class="col-2">
+                <button class="btn btn-lg" style="background-color: pink;width: 100%;height: 100%;" type="button"
+                        id="send">
+                    <img src="send.png" alt="" style="width: 25px;height: 25px;margin: 0 auto">
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+
+    class Ws_Param {
+        // 创建参数类
+        constructor(APPID, APIKey, APISecret, gpt_url) {
+            // 构造如下属性
+            this.APPID = APPID;
+            this.APIKey = APIKey;
+            this.APISecret = APISecret;
+            this.host = new URL(gpt_url).hostname;
+            this.path = new URL(gpt_url).pathname;
+            this.gpt_url = gpt_url;
+        }
+
+        async create_url() {
+            // 生成ws链接的函数
+            const now = new Date();
+            const date = now.toUTCString();
+
+            let signature_origin = `host: ${this.host}\n`;
+            signature_origin += `date: ${date}\n`;
+            signature_origin += `GET ${this.path} HTTP/1.1`;
+
+            const encoder = new TextEncoder();
+            const data = encoder.encode(signature_origin);
+
+            const keyBuffer = await crypto.subtle.importKey(
+                "raw",
+                encoder.encode(this.APISecret),
+                {name: "HMAC", hash: {name: "SHA-256"}},
+                false,
+                ["sign"]
+            );
+
+            const signature = await crypto.subtle.sign(
+                "HMAC",
+                keyBuffer,
+                data
+            );
+
+            const signature_sha_base64 = arrayBufferToBase64(signature);
+
+            const authorization_origin = `api_key="${this.APIKey}", algorithm="hmac-sha256", headers="host date request-line", signature="${signature_sha_base64}"`;
+
+            const encoderUtf8 = new TextEncoder();
+            const dataUtf8 = encoderUtf8.encode(authorization_origin);
+            const authorization = arrayBufferToBase64(dataUtf8);
+
+            const v = {
+                authorization: authorization,
+                date: date,
+                host: this.host,
+            };
+
+            const url = `${this.gpt_url}?${new URLSearchParams(v).toString()}`;
+            return url;
+        }
+    }
+
+    // 辅助函数：将ArrayBuffer转换为Base64字符串
+    function arrayBufferToBase64(buffer) {
+        let binary = "";
+        const bytes = new Uint8Array(buffer);
+        const len = bytes.byteLength;
+        for (let i = 0; i < len; i++) {
+            binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
+    }
+
+    function gen_params(appid, conversationHistory) {
+        // 生成请求体
+        const messages = conversationHistory.map(item => ({ role: item.role, content: item.content }));
+        const data = {
+            header: {
+                app_id: appid,
+                uid: "1234",
+            },
+            parameter: {
+                chat: {
+                    domain: "general",
+                    random_threshold: 0.5,
+                    max_tokens: 2048,
+                    auditing: "default",
+                },
+            },
+            payload: {
+                message: {
+                    text: messages,
+                },
+            },
+        };
+        return data;
+    }
+
+    // 一些必要参数
+    const appid = "14770886"
+    const api_secret = "ZjUyZTczODgwMTQ3OGM1NTBiNDkwZGE5"
+    const api_key = "b6a1411125b6bbf1c675fbce38a60d8c"
+    const gpt_url = "ws://spark-api.xf-yun.com/v4.0/chat"
+
+    // 实例化一个对象
+    const wsParam = new Ws_Param(appid, api_key, api_secret, gpt_url)
+
+    let conversationHistory = [];
+
+    const sendBtn = document.querySelector("#send")
+    const textArea = document.querySelector("#floatingTextarea")
+    const toastContainer = document.querySelector("#toastContainer")
+    sendBtn.addEventListener("click", () => {
+        // 当点击发送按钮后, 收集文本框输入文本
+        let msg = textArea.value.trim()
+        if (msg) {
+            conversationHistory.push({ role: "user", content: msg });
+            // 生成用户消息对话框
+            insertToast('user', msg)
+            // 生成用户消息
+
+            // 执行连接
+            main(msg)
+        }
+    })
+
+    const insertToast = (type, content = '') => {
+        // 插入一条吐司对话框
+        // 构造插入内容
+        const toastUser = `
+        <div class="row user p-2">
+            <div class="col-12">
+                <div class="toast show offset-xxl-7 offset-xl-8 offset-lg-7 offset-md-5 offset-sm-2 offset-1" role="alert" aria-live="assertive"
+                     aria-atomic="true" id="toastPlacement">
+                    <div class="toast-header rounded-3">
+                        <svg class="bd-placeholder-img rounded me-2" width="20" height="20"
+                             xmlns="http://www.w3.org/2000/svg"
+                             aria-hidden="true" preserveAspectRatio="xMidYMid slice" focusable="false">
+                            <rect width="100%" height="100%" fill="pink"></rect>
+                        </svg>
+                        <strong class="me-auto">User</strong>
+                        <small class="text-muted">${new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+        })}</small>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+                    </div>
+                    <div class="toast-body">
+                        ${content}
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        const toastAssistant = `
+        <div class="row assistant p-2">
+            <div class="col-12">
+                <div class="toast show" role="alert" aria-live="assertive"
+                     aria-atomic="true" id="toastPlacement">
+                    <div class="toast-header rounded-3">
+                        <svg class="bd-placeholder-img rounded me-2" width="20" height="20"
+                             xmlns="http://www.w3.org/2000/svg"
+                             aria-hidden="true" preserveAspectRatio="xMidYMid slice" focusable="false">
+                            <rect width="100%" height="100%" fill="#007aff"></rect>
+                        </svg>
+                        <strong class="me-auto">讯飞星火</strong>
+                        <small class="text-muted">${new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+        })}</small>
+                        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+                    </div>
+                    <div class="toast-body">
+
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        if (type === 'user') {
+            // 插入到容器中
+            toastContainer.innerHTML += toastUser
+        } else if (type === "assistant") {
+            toastContainer.innerHTML += toastAssistant
+        } else {
+            console.log('type参数错误: ', type)
+        }
+
+    }
+
+    // 入口程序, 触发会话, 参数是问题
+    const main = (question) => {
+        // 创建一个ai消息容器等待接收消息
+        insertToast('assistant')
+        // 执行生成链接的方法
+        wsParam.create_url().then((wsUrl) => {
+            // 创建一个websocket对象
+            const socket = new WebSocket(wsUrl);
+
+            // 监听连接事件
+            socket.onopen = () => {
+                console.log("WebSocket连接已建立");
+                socket.send(JSON.stringify(gen_params(appid, conversationHistory))); // 传递整个对话历史
+            };
+
+            // 监听信息
+            socket.onmessage = (event) => {
+                // 当收到消息时触发此回调
+                const response = JSON.parse(event.data);
+                console.log("接收到消息: ", response.payload.choices.text[0].content);
+                let toastList = document.querySelectorAll(".toast-body")
+                let toastLength = toastList.length
+                if (response.payload && response.payload.usage) {
+                    // 如果消息含有usage字段, 则表示此消息为最后一条信息
+
+                    // 写入最后一句话
+                    const content = response.payload.choices.text[0].content.trim();
+                    toastList[toastLength - 1].innerText += content
+                    conversationHistory.push({ role: "assistant", content: content });
+                    // 会话结束，关闭WebSocket连接
+                    socket.close();
+                    console.log("与星火的会话结束", new Date().toLocaleTimeString());
+                } else {
+                    // 如果不是最后一条消息, 则一直接收并追加
+                    const content = response.payload.choices.text[0].content.trim();
+                    // 写入内容
+                    toastList[toastLength - 1].innerText += content
+                    conversationHistory.push({ role: "assistant", content: content });
+                    console.log(content, "发送了消息", new Date().toLocaleTimeString());
+                }
+            };
+
+            socket.onclose = () => {
+                console.log("WebSocket连接已关闭");
+            };
+
+            socket.onerror = (error) => {
+                console.error("WebSocket发生错误: ", error);
+            };
+
+            function sendMessage(content) {
+                // 向前端发送消息
+                socket.send(JSON.stringify({ message: content }));
+            }
+        }).catch((error) => {
+            console.error("生成WebSocket URL出错: ", error);
+        });
+    }
+
+</script>
+</body>
+</html>
